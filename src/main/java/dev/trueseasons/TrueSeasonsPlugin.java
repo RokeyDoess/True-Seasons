@@ -6,6 +6,7 @@ import dev.trueseasons.command.SeasonsCommand;
 import dev.trueseasons.config.Settings;
 import dev.trueseasons.integration.*;
 import dev.trueseasons.migration.ChunkMigrationEngine;
+import dev.trueseasons.mob.SeasonalMobVariants;
 import dev.trueseasons.snow.SeasonalSnowService;
 import dev.trueseasons.snow.SnowReplenishmentService;
 import dev.trueseasons.snow.LocalWinterSnowService;
@@ -75,6 +76,8 @@ public final class TrueSeasonsPlugin extends JavaPlugin implements TrueSeasonsAp
             presentation.colorFrameSource(()->visualState.colors());
             presentation.visualStateSource(()->visualState);
             Bukkit.getPluginManager().registerEvents(weather, this);
+            Bukkit.getPluginManager().registerEvents(new SeasonalMobVariants(this, this::settings, () -> season,
+                world -> eligible(world) && !state.cleanup && !state.clean), this);
             replenishment = new SnowReplenishmentService(this,snow,this::settings,this::version,
                 world -> season==Season.WINTER&&eligible(world)&&!state.cleanup&&!state.clean
                     &&settings.enabled&&settings.snow&&settings.weather&&settings.winterSnowfall,

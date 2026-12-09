@@ -11,7 +11,7 @@ True Seasons brings seasons to the world you've already built, using Minecraft's
 
 **No resource pack. No client mod.** Players join with ordinary Minecraft.
 
-**Latest release: [1.0.0](https://github.com/RokeyDoess/True-Seasons/releases/tag/v1.0.0).** Find all published builds in [Releases](https://github.com/RokeyDoess/True-Seasons/releases).
+**Latest release: [1.1.0](https://github.com/RokeyDoess/True-Seasons/releases/tag/v1.1.0).** Find all published builds in [Releases](https://github.com/RokeyDoess/True-Seasons/releases).
 
 ## Seasons that feel like Minecraft
 
@@ -19,7 +19,8 @@ True Seasons brings seasons to the world you've already built, using Minecraft's
 - **Native snowfall and real snow cover.** Winter rain uses Minecraft's own snowfall. Snow settles on exposed terrain, rooftops and tree canopies, while grass, flowers and leaf litter make way for winter.
 - **A transition you can watch.** Winter's opening storm gradually fills in the snow players see. When winter ends, snow disappears gradually and the plants underneath return. The scenery changes throughout the transition.
 - **Biomes keep their character.** Deserts, jungles and other hot biomes skip winter and autumn effects by default. Cold biomes keep their natural colors through summer.
-- **Your calendar, your seasons.** Autumn trees change at different times over the opening week. Customize the calendar or switch to a season's final colors whenever you want.
+- **Seasonal mobs.** Most eligible zombies spawn as husks in summer, and most eligible skeletons spawn as strays in winter. Choose the variants and their odds in `mobs.yml`.
+- **Your calendar, your seasons.** By default, autumn colors appear tree by tree over the first day of autumn and fade over the first day of the next season. Customize the calendar or switch to a season's final colors whenever you want.
 - **Seasons on your web map, too.** BlueMap shows seasonal grass, autumn trees and saved winter snow. True Seasons combines the updates and skips extra renders for gradual color changes.
 - **Stay in the loop.** Simple season announcements for players, migration notices for admins, and optional private progress updates every five seconds.
 
@@ -41,7 +42,7 @@ Color-only changes avoid a terrain pass. Background discovery checks for new or 
 
 Snow ownership uses compact storage, and chunk coloring reuses working buffers to reduce temporary memory and repeated processing.
 
-Large worlds can take time to finish a transition. You can favor a lighter server workload or faster updates through the settings; hardware, player activity and your other plugins affect the result. See the [server guide](docs/SERVER_GUIDE.md#performance-and-settings) for the controls.
+Large worlds can take time to finish a transition. Winter terrain work temporarily loads saved chunks even when nobody is nearby. You can favor a lighter server workload or faster updates through the settings; hardware, player activity and your other plugins affect the result. See the [server guide](docs/SERVER_GUIDE.md#performance-and-settings) for the controls.
 
 ## Install
 
@@ -51,6 +52,8 @@ Requires **Paper 26.3** and **Java 25**. BlueMap is optional; **5.29** is the te
 2. Stop your server normally and back up your world.
 3. Put the jar in `plugins`, keeping only one True Seasons jar installed.
 4. Start the server, then run `/ts info` and `/ts status`.
+
+On first startup, True Seasons checks existing saved chunks in the background. Large worlds can take a while to check, even on a fresh install. Run `/ts migration` to see the saved region count. BlueMap can begin updating each verified region once its terrain is ready.
 
 Settings appear in `plugins/TrueSeasons/`. Use a full server stop and start when updating the plugin.
 

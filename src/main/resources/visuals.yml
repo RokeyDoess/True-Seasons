@@ -10,7 +10,7 @@ foliage-updates:
 transition:
   # Real 24-hour days for whole trees to enter or leave autumn; 0 changes immediately.
   # Grass/biome tints change with the season. Manual commands use final tree colors.
-  opening-days: 7
+  opening-days: 1
 autumn-trees:
   # Client/render-only appearance. Saved leaves, decay and drops stay original.
   # Birch participates; cherry always uses red. No resource pack required.

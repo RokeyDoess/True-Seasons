@@ -40,5 +40,5 @@ final class RegionProgress {
             &&!regions.containsKey(key(x,z));
     }
     void clear(){regions.clear();spare=null;}
-    private static long key(int x,int z){return ((long)x<<32)|(z&0xffffffffL);}
+    static long key(int x,int z){return ((long)x<<32)|(z&0xffffffffL);}
 }

@@ -3,11 +3,15 @@ package dev.trueseasons.migration;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.IntConsumer;
 import java.util.regex.*;
 
 /** Read-only saved terrain discovery and checkpoints; never loads or generates chunks. */
 public final class GeneratedChunkIndex {
     public record Snapshot(List<ChunkPos> generated,List<ChunkPos> unfinished,Map<ChunkPos,String> unreadable,Map<ChunkPos,SavedChunkState> states) {}
+    record RegionSnapshot(RegionWorkQueue.Region region, Snapshot chunks, BitSet occupied, boolean stable) {}
+    private record RegionFile(Path path, RegionWorkQueue.Region region) {}
+    @FunctionalInterface interface RegionSink { void accept(RegionSnapshot region) throws IOException; }
     private static final int MAX_CACHED_REGIONS=8192,MAX_HEADER_BYTES=8*1024*1024;
     /** Exact headers, stored sparsely only when that uses fewer bytes. */
     static final class RegionHeader {
@@ -62,6 +66,18 @@ public final class GeneratedChunkIndex {
         return scanSnapshot(regionDirectory,audit,null);
     }
     Snapshot scanSnapshot(Path regionDirectory,boolean audit,SavedChunkStatus.WinterScope scope) throws IOException {
+        List<ChunkPos> generated = new ArrayList<>(), unfinished = new ArrayList<>();
+        Map<ChunkPos,String> unreadable = new LinkedHashMap<>();
+        Map<ChunkPos,SavedChunkState> states = new LinkedHashMap<>();
+        scanRegions(regionDirectory, audit, scope, ignored -> {}, region -> {
+            Snapshot chunks = region.chunks();
+            generated.addAll(chunks.generated()); unfinished.addAll(chunks.unfinished());
+            unreadable.putAll(chunks.unreadable()); states.putAll(chunks.states());
+        });
+        return new Snapshot(List.copyOf(generated),List.copyOf(unfinished),Map.copyOf(unreadable),Map.copyOf(states));
+    }
+    void scanRegions(Path regionDirectory, boolean audit, SavedChunkStatus.WinterScope scope,
+                     IntConsumer discovered, RegionSink sink) throws IOException {
         regionDirectory=regionDirectory.toAbsolutePath().normalize();
         List<Path> paths=regions(regionDirectory);Set<Path> present=new HashSet<>(paths);
         for(var iterator=catalog.entrySet().iterator();iterator.hasNext();){
@@ -70,12 +86,24 @@ public final class GeneratedChunkIndex {
                 headerBytes-=entry.getValue().header.bytes();iterator.remove();
             }
         }
-        List<ChunkPos> generated=new ArrayList<>(), unfinished=new ArrayList<>();
-        Map<ChunkPos,String> unreadable=new LinkedHashMap<>();
-        Map<ChunkPos,SavedChunkState> states=new LinkedHashMap<>();decoded=0;unchanged=0;
+        List<RegionFile> ordered = new ArrayList<>(paths.size());
         for(Path path:paths){
             Matcher match=NAME.matcher(path.getFileName().toString());match.matches();
-            int rx=Integer.parseInt(match.group(1)),rz=Integer.parseInt(match.group(2));
+            ordered.add(new RegionFile(path, new RegionWorkQueue.Region(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)))));
+        }
+        ordered.sort(Comparator.comparing(RegionFile::region));
+        decoded = 0; unchanged = 0;
+        discovered.accept(ordered.size());
+        for (int i = 0; i < ordered.size(); i++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Index scan cancelled");
+            RegionFile source = ordered.get(i);
+            Path path = source.path();
+            int rx = source.region().x(), rz = source.region().z();
+            List<ChunkPos> generated = new ArrayList<>(), unfinished = new ArrayList<>();
+            Map<ChunkPos,String> unreadable = new LinkedHashMap<>();
+            Map<ChunkPos,SavedChunkState> states = new LinkedHashMap<>();
+            BitSet occupied = new BitSet(1024);
+            boolean stableFile;
             var attributes=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class);
             RegionMemo old=catalog.get(path);
             try(RandomAccessFile file=new RandomAccessFile(path.toFile(),"r")){
@@ -89,6 +117,7 @@ public final class GeneratedChunkIndex {
                 for(int slot=0;slot<locations.length;slot++){
                     if(Thread.currentThread().isInterrupted())throw new IOException("Index scan cancelled");
                     if(locations[slot]==0)continue;
+                    occupied.set(slot);
                     ChunkPos pos=position(rx,rz,slot);
                     boolean stable=!audit&&sameFile&&!ambiguous&&old.full.get(slot)
                         &&(sameHeader||old.header.matchesSlot(slot,header));
@@ -103,12 +132,18 @@ public final class GeneratedChunkIndex {
                 }
                 byte[] after=new byte[8192];file.seek(0);file.readFully(after);
                 var end=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class);
-                if(Arrays.equals(header,after)&&attributes.lastModifiedTime().equals(end.lastModifiedTime())&&attributes.size()==end.size()){
+                stableFile = Arrays.equals(header, after) && attributes.lastModifiedTime().equals(end.lastModifiedTime())
+                        && attributes.size() == end.size() && Objects.equals(attributes.fileKey(), end.fileKey());
+                if(stableFile){
                     remember(path,new RegionMemo(sameHeader?old.header:new RegionHeader(header),end.lastModifiedTime(),end.size(),end.fileKey(),full));
                 }else forget(path);
             }
+            // Noncanonical filenames can share a coordinate. Neither file alone verifies that region.
+            boolean duplicate = (i > 0 && ordered.get(i - 1).region().equals(source.region()))
+                    || (i + 1 < ordered.size() && ordered.get(i + 1).region().equals(source.region()));
+            // Ownership passes to the consumer after the region file closes.
+            sink.accept(new RegionSnapshot(source.region(), new Snapshot(generated, unfinished, unreadable, states), occupied, stableFile && !duplicate));
         }
-        return new Snapshot(List.copyOf(generated),List.copyOf(unfinished),Map.copyOf(unreadable),Map.copyOf(states));
     }
     private static final Pattern NAME = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.mca");
     public List<ChunkPos> scan(Path regionDirectory) throws IOException {

@@ -3,6 +3,10 @@ package dev.trueseasons.migration;
 import dev.trueseasons.TrueSeasonsPlugin;
 import dev.trueseasons.api.*;
 import dev.trueseasons.snow.SeasonalSnowService;
+import java.io.InterruptedIOException;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.*;
 import java.util.concurrent.*;
 import org.bukkit.*;
@@ -128,9 +132,9 @@ public final class ChunkMigrationEngine implements Listener, AutoCloseable {
         public boolean finished() { return scanned && !scanning && accounted(); }
         public boolean reportedFinished() { return scanned && accounted() && (completed || !scanning); }
         boolean regionReady(int regionX, int regionZ) {
-            // Map rendering waits for the refreshed discovery snapshot, even while
-            // already-known terrain continues migrating within its normal budget.
-            return !scanning&&regionProcessed(regionX,regionZ);
+            if (!scanning) return regionProcessed(regionX, regionZ);
+            return indexing != null && indexing.verified(regionX, regionZ)
+                    && progress.processed(regionX, regionZ);
         }
         /** Known terrain has finished; rendering must still use the engine's regionReady check. */
         public boolean regionProcessed(int regionX,int regionZ) {
@@ -139,6 +143,21 @@ public final class ChunkMigrationEngine implements Listener, AutoCloseable {
         public int removed() { return removed; }
         public int placed() { return placed; }
         public boolean indexingSavedProgress() { return !scanned; }
+        public String savedProgress(boolean waitingForTickTime) {
+            IndexApply work = indexing;
+            if (work == null) return error == null ? "waiting to scan saved regions" : "saved region scan failed, waiting to retry";
+            int total = work.totalRegions;
+            if (total < 0) return "waiting for saved region list";
+            int read = Math.max(work.readRegions, work.checkedRegions);
+            if (waitingForTickTime && work.checkedRegions < read)
+                return "checking saved progress (" + work.checkedRegions + " / " + total + " regions checked) · waiting for tick time";
+            if (read < total) return "scanning saved regions (" + read + " / " + total + " read)";
+            if (work.checkedRegions < total) {
+                return "checking saved progress (" + work.checkedRegions + " / " + total + " regions checked)";
+            }
+            return "finishing saved progress (" + total + " / " + total + " regions checked)"
+                    + (waitingForTickTime ? " · waiting for tick time" : "");
+        }
         public Set<ChunkPos> unfinishedTerrain() { return Collections.unmodifiableSet(unavailable); }
         public int transitioning() { return nextStep.size(); }
         public double percent() {
@@ -153,17 +172,47 @@ public final class ChunkMigrationEngine implements Listener, AutoCloseable {
         }
     }
     private record Ready(Job job, ChunkPos pos, Chunk chunk, boolean loadedBefore, int generation, Throwable error) {}
-    private static final class IndexApply {
-        final GeneratedChunkIndex.Snapshot snapshot;
-        final Set<ChunkPos> present;
-        final Iterator<ChunkPos> previous;
-        final Iterator<Map.Entry<ChunkPos,String>> unreadable;
+    record ScanOutcome(Long2ObjectMap<BitSet> occupied, Throwable failure) {}
+    static final class IndexApply {
+        // Only the disk reader can wait for capacity. The server thread polls within its tick budget.
+        final ArrayBlockingQueue<GeneratedChunkIndex.RegionSnapshot> ready = new ArrayBlockingQueue<>(8);
+        final LongOpenHashSet verified = new LongOpenHashSet();
+        final boolean reconcileMissing;
+        volatile int totalRegions = -1, readRegions;
+        volatile ScanOutcome outcome;
+        int checkedRegions;
+        GeneratedChunkIndex.RegionSnapshot region;
+        Iterator<ChunkPos> previous;
+        Iterator<Map.Entry<ChunkPos,String>> unreadable;
         ChunkPos firstUnreadable;
         String firstUnreadableReason;
         int phase, offset;
-        IndexApply(Job job, GeneratedChunkIndex.Snapshot snapshot, Set<ChunkPos> present) {
-            this.snapshot = snapshot; this.present = present; previous = job.diskKnown.iterator();
-            unreadable = snapshot.unreadable().entrySet().iterator();
+        IndexApply(boolean reconcileMissing) { this.reconcileMissing = reconcileMissing; }
+        boolean verified(int x, int z) {
+            ScanOutcome result = outcome;
+            return (result == null || result.failure() == null) && verified.contains(RegionProgress.key(x, z));
+        }
+        void publish(GeneratedChunkIndex.RegionSnapshot region) throws InterruptedIOException {
+            readRegions++;
+            try { ready.put(region); }
+            catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("Index scan cancelled");
+            }
+        }
+        void startRegion(GeneratedChunkIndex.RegionSnapshot next) {
+            region = next;
+            phase = 0;
+            offset = 0;
+            unreadable = next.chunks().unreadable().entrySet().iterator();
+        }
+        void finishRegion() {
+            if (region.stable() && region.chunks().unreadable().isEmpty()) {
+                verified.add(RegionProgress.key(region.region().x(), region.region().z()));
+            }
+            checkedRegions++;
+            region = null;
+            unreadable = null;
         }
     }
     static String indexError(int count,ChunkPos first,String reason){
@@ -253,26 +302,33 @@ public final class ChunkMigrationEngine implements Listener, AutoCloseable {
     private void scan(Job job) {
         if (job.scanning || closed) return;
         job.beginScan(System.currentTimeMillis());
-        int generation = job.generation;
+        IndexApply work = new IndexApply(!job.diskKnown.isEmpty());
+        job.indexing = work;
         var regionDirectory = job.world.getWorldPath().resolve("region");
         boolean audit=!job.scanned||plugin.state().cleanup||plugin.state().clean;
         // Capture immutable policy and bounds before entering the read-only worker.
         var scope=plugin.settings().snow&&plugin.currentSeason()==Season.WINTER&&!plugin.state().cleanup&&!plugin.state().clean
             ?new SavedChunkStatus.WinterScope(plugin.settings().climate,Math.floorDiv(job.world.getMinHeight(),16),Math.floorDiv(job.world.getMaxHeight(),16)):null;
         IndexScanTask task=new IndexScanTask(scanner,() -> {
-            GeneratedChunkIndex.Snapshot chunks; Throwable error = null;
-            try { chunks = index.scanSnapshot(regionDirectory,audit,scope); }
-            catch (Throwable failure) { chunks = null; error = failure; }
-            if(Thread.currentThread().isInterrupted())return;
-            GeneratedChunkIndex.Snapshot result = chunks; Throwable failure = error;
-            Set<ChunkPos> present = new HashSet<>();
-            if (result != null) { present.addAll(result.generated()); present.addAll(result.unfinished()); present.addAll(result.unreadable().keySet()); }
-            if(Thread.currentThread().isInterrupted())return;
-            dispatch(() -> {
-                if (jobs.get(job.world.getUID()) != job || generation != job.generation) return;
-                if (failure != null) { job.finishScan(System.currentTimeMillis()); job.scanned = false; job.error = failure.getMessage(); plugin.getLogger().warning("Index failed for " + job.world.getName() + ": " + job.error); }
-                else job.indexing = new IndexApply(job, result, present);
-            });
+            try {
+                Long2ObjectMap<BitSet> occupied = new Long2ObjectOpenHashMap<>();
+                index.scanRegions(regionDirectory, audit, scope, total -> work.totalRegions = total, region -> {
+                    if (work.reconcileMissing) {
+                        long key = RegionProgress.key(region.region().x(), region.region().z());
+                        BitSet existing = occupied.putIfAbsent(key, region.occupied());
+                        if (existing != null) {
+                            // The first snapshot may still be in the handoff queue.
+                            BitSet combined = (BitSet) existing.clone();
+                            combined.or(region.occupied());
+                            occupied.put(key, combined);
+                        }
+                    }
+                    work.publish(region);
+                });
+                work.outcome = new ScanOutcome(occupied, null);
+            } catch (Throwable failure) {
+                work.outcome = new ScanOutcome(null, failure);
+            }
         });
         job.scanTask=task;scanner.execute(task);
     }
@@ -280,20 +336,43 @@ public final class ChunkMigrationEngine implements Listener, AutoCloseable {
     private void applyIndex(Job job, long deadline) {
         IndexApply work = job.indexing; if (work == null) return;
         for (int examined = 0; examined < 1024 && System.nanoTime() < deadline; examined++) {
-            if (work.phase == 0) {
-                if (!work.previous.hasNext()) { work.phase++; continue; }
+            ScanOutcome outcome = work.outcome;
+            if (outcome != null && outcome.failure() != null) {
+                job.indexing = null; job.finishScan(System.currentTimeMillis()); job.scanned = false;
+                Throwable failure = outcome.failure();
+                job.error = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
+                plugin.getLogger().warning("Index failed for " + job.world.getName() + ": " + job.error);
+                return;
+            }
+            if (work.region == null) {
+                if (work.previous == null) {
+                    var next = work.ready.poll();
+                    if (next != null) { work.startRegion(next); continue; }
+                    if (outcome == null) return;
+                    work.previous = work.reconcileMissing ? job.diskKnown.iterator() : Collections.emptyIterator();
+                }
+                if (!work.previous.hasNext()) {
+                    job.indexing = null; job.finishScan(System.currentTimeMillis()); job.scanned = true;
+                    job.describeIndexFailure(work.firstUnreadable, work.firstUnreadableReason);
+                    return;
+                }
                 ChunkPos pos = work.previous.next();
-                if (!work.present.contains(pos) && !job.flight.contains(pos) && !job.newlyGenerated.contains(pos)
+                BitSet slots = outcome.occupied().get(RegionProgress.key(pos.regionX(), pos.regionZ()));
+                int slot = (pos.z() & 31) * 32 + (pos.x() & 31);
+                if ((slots == null || !slots.get(slot)) && !job.flight.contains(pos) && !job.newlyGenerated.contains(pos)
                         && !job.world.isChunkLoaded(pos.x(),pos.z())) {
                     work.previous.remove(); job.known.remove(pos); job.done.remove(pos); job.unavailable.remove(pos);
                     job.observedFull.remove(pos); job.queued.remove(pos); job.queue.remove(pos); job.nextStep.remove(pos);
                     job.columns.remove(pos); job.failures.remove(pos); job.indexFailures.remove(pos);
                 }
-            } else if (work.phase == 1) {
-                if (work.offset == work.snapshot.generated().size()) { work.phase++; work.offset = 0; continue; }
-                ChunkPos pos = work.snapshot.generated().get(work.offset++); job.diskKnown.add(pos); job.newlyGenerated.remove(pos);
+                continue;
+            }
+            GeneratedChunkIndex.Snapshot snapshot = work.region.chunks();
+            if (work.phase == 0) {
+                if (work.offset == snapshot.generated().size()) { work.phase++; work.offset = 0; continue; }
+                ChunkPos pos = snapshot.generated().get(work.offset++); job.diskKnown.add(pos); job.newlyGenerated.remove(pos);
                 if (job.indexFailures.remove(pos)) { job.failures.remove(pos); if (!job.done.contains(pos)) enqueue(job,pos); }
-                SavedChunkState saved = work.snapshot.states().get(pos);
+                SavedChunkState saved = snapshot.states().get(pos);
                 if(saved==null){
                     job.observeIndexed(pos,true);
                     if(!job.done.contains(pos)&&!job.flight.contains(pos))enqueue(job,pos);
@@ -301,21 +380,17 @@ public final class ChunkMigrationEngine implements Listener, AutoCloseable {
                 }
                 boolean recovering = plugin.integrations().requiresRecovery(job.world.getUID(),pos.x(),pos.z(),saved.mapRevision());
                 job.observeCheckpoint(pos,saved,plugin.version(),plugin.state().cleanup||plugin.state().clean,plugin.eligible(job.world),recovering,plugin.settings().snow&&plugin.currentSeason()==Season.WINTER);
-            } else if (work.phase == 2) {
-                if (work.offset == work.snapshot.unfinished().size()) { work.phase++; continue; }
-                ChunkPos pos = work.snapshot.unfinished().get(work.offset++); job.diskKnown.add(pos); job.observeIndexed(pos,false);
+            } else if (work.phase == 1) {
+                if (work.offset == snapshot.unfinished().size()) { work.phase++; continue; }
+                ChunkPos pos = snapshot.unfinished().get(work.offset++); job.diskKnown.add(pos); job.observeIndexed(pos,false);
                 if (!job.observedFull.contains(pos) && job.indexFailures.remove(pos)) job.failures.remove(pos);
-            } else if (work.phase == 3) {
-                if (!work.unreadable.hasNext()) { work.phase++; continue; }
+            } else {
+                if (!work.unreadable.hasNext()) { work.finishRegion(); continue; }
                 var problem=work.unreadable.next();ChunkPos pos = problem.getKey(); job.diskKnown.add(pos);
                 if (job.observedFull.contains(pos) || job.done.contains(pos)) continue;
                 if(work.firstUnreadable==null){work.firstUnreadable=pos;work.firstUnreadableReason=problem.getValue();}
                 job.known.add(pos); job.unavailable.remove(pos); job.indexFailures.add(pos);
                 job.failures.put(pos,System.currentTimeMillis()+30_000); job.completed = false;
-            } else {
-                job.indexing = null; job.finishScan(System.currentTimeMillis()); job.scanned = true;
-                job.describeIndexFailure(work.firstUnreadable,work.firstUnreadableReason);
-                return;
             }
         }
     }

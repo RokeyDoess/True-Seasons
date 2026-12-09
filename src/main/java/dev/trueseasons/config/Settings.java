@@ -25,13 +25,14 @@ public final class Settings {
     public final boolean enabled, prioritize, snow, protectSnow, weather, blueMap;
     public final boolean allExposed, snowTransition, winterStorm, winterSnowfall, groundCover;
     public final SeasonClimatePolicy climate;
+    public final MobVariantSettings mobs;
     public final Set<Material> surfaces;
     public final List<String> excludedBiomes;
     public final YamlConfiguration weatherConfig, visuals;
 
     public Settings(JavaPlugin plugin) throws Exception {
         Map<String, YamlConfiguration> files = new HashMap<>();
-        for (String name : List.of("config", "calendar", "snow", "weather", "visuals", "integrations")) {
+        for (String name : List.of("config", "calendar", "snow", "weather", "visuals", "integrations", "mobs")) {
             File file = new File(plugin.getDataFolder(), name + ".yml");
             if (!file.exists()) plugin.saveResource(name + ".yml", false);
             YamlConfiguration yaml = new YamlConfiguration();
@@ -114,7 +115,7 @@ public final class Settings {
         boolean retiredBlossoms=visuals.contains("spring-blossoms");
         visuals.set("spring-blossoms",null);
         leafPresentation=LeafPresentationLimits.read(visuals);
-        colorOpeningDays=visuals.getDouble("transition.opening-days",7);
+        colorOpeningDays=visuals.getDouble("transition.opening-days",1);
         if(!Double.isFinite(colorOpeningDays)||colorOpeningDays<0||colorOpeningDays>365)throw new IllegalArgumentException("Color opening days must be 0..365");
         blueMap = integrations.getBoolean("bluemap.enabled", true);
         blueMapSeconds = bounded(integrations.getInt("bluemap.flush-seconds", 30), 5, 86400);
@@ -139,6 +140,7 @@ public final class Settings {
             }
             if (changed) yaml.save(new File(plugin.getDataFolder(), entry.getKey() + ".yml"));
         }
+        mobs = MobVariantSettings.read(files.get("mobs"));
     }
     private static int bounded(int value, int min, int max) {
         if (value < min || value > max) throw new IllegalArgumentException("Config value outside " + min + ".." + max);

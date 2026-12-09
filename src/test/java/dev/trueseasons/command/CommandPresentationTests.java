@@ -114,6 +114,8 @@ public final class CommandPresentationTests {
         check(messages.stream().anyMatch(message->plain(message).startsWith("Winter coverage:")&&colored(message,"50.0%",NamedTextColor.AQUA)),"The shared winter coverage stays easy to find");
         messages.clear();command.onCommand(sender,null,"trueseasons",new String[]{"migration","details"});
         check(messages.stream().anyMatch(message->plain(message).contains("blocks +"))&&messages.stream().anyMatch(message->plain(message).startsWith("Map cleanup:")),"Detailed counters require an explicit request");
+        check(messages.stream().anyMatch(message->plain(message).startsWith("Map diagnostics:")&&plain(message).contains("2 render batches")),
+                "Detailed output shows the map diagnostics even when there is no hover support");
         check(command.onTabComplete(sender,null,"trueseasons",new String[]{"migration","de"}).equals(List.of("details")),"Detailed diagnostics are discoverable");
         for(String action:List.of("cleanup","uninstall")){
             messages.clear();command.onCommand(sender,null,"trueseasons",new String[]{action,"status"});
@@ -124,6 +126,18 @@ public final class CommandPresentationTests {
         check(plain(messages.getFirst()).endsWith("READING SAVED PROGRESS"),"Initial saved indexing is identified clearly");
         check(messages.stream().noneMatch(message->plain(message).contains("%")),"Unknown saved progress never shows a misleading percentage");
         check(!plain(new CommandOutput(plugin).progressUpdate()).contains("%"),"Live notifications also suppress unknown percentages while indexing");
+        var indexType = Class.forName("dev.trueseasons.migration.ChunkMigrationEngine$IndexApply");
+        var indexConstructor = indexType.getDeclaredConstructor(boolean.class);
+        indexConstructor.setAccessible(true);
+        Object scan = indexConstructor.newInstance(false);
+        set(scan, "totalRegions", 40);
+        set(scan, "readRegions", 12);
+        set(job, "indexing", scan);
+        messages.clear();command.onCommand(sender,null,"trueseasons",new String[]{"migration"});
+        check(messages.stream().anyMatch(message->plain(message).contains("scanning saved regions (12 / 40 read)")),
+                "Migration reports saved region progress without substituting a chunk percentage");
+        check(plain(new CommandOutput(plugin).progressUpdate()).contains("12 / 40 read"),"Private progress includes saved region counts");
+        set(job, "indexing", null);
         state.cleanup=true;messages.clear();command.onCommand(sender,null,"trueseasons",new String[]{"cleanup","status"});
         check(plain(messages.getFirst()).endsWith("CLEANUP"),"Cleanup takes precedence while indexing");
         state.cleanup=false;state.clean=true;messages.clear();command.onCommand(sender,null,"trueseasons",new String[]{"status"});

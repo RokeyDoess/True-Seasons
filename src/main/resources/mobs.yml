@@ -1,0 +1,16 @@
+# Swap a share of eligible natural spawns in managed overworlds.
+# Existing mobs, spawners, breeding and commands are unaffected.
+enabled: true
+
+summer:
+  # 0 = never replace, 1 = always replace an eligible spawn.
+  chance: 0.75
+  replacements:
+    - from: zombie
+      to: husk
+
+winter:
+  chance: 0.75
+  replacements:
+    - from: skeleton
+      to: stray

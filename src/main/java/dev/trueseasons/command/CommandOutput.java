@@ -17,6 +17,14 @@ final class CommandOutput {
         case SPRING->NamedTextColor.GREEN;case SUMMER->NamedTextColor.YELLOW;case AUTUMN->NamedTextColor.GOLD;case WINTER->NamedTextColor.AQUA;
     };}
     private boolean indexing(){return plugin.engine().jobs().stream().anyMatch(job->job.indexingSavedProgress());}
+    private Component savedProgress(){
+        var jobs=plugin.engine().jobs().stream().filter(job->job.indexingSavedProgress()).toList();
+        if(jobs.isEmpty())return label("waiting to scan saved regions");
+        var job=jobs.getFirst();
+        String progress=job.savedProgress(plugin.engine().waitingForTickTime());
+        if(jobs.size()==1)return value(progress,NamedTextColor.YELLOW);
+        return value(job.world.getName()+": "+progress+" · "+(jobs.size()-1)+" more",NamedTextColor.YELLOW);
+    }
     private String phase(){
         if(plugin.state().cleanup)return "CLEANUP";
         if(plugin.state().clean)return "RESTORED";
@@ -61,7 +69,7 @@ final class CommandOutput {
     Component progressUpdate(){
         Component row=header("Migration status").append(label(" · "));
         if(plugin.state().paused)row=row.append(value(pauseReason(),NamedTextColor.YELLOW)).append(label(" · "));
-        if(indexing())row=row.append(label("reading saved progress"));
+        if(indexing())row=row.append(savedProgress());
         else {
             long done=0,total=0;double partial=0;
             for(var job:plugin.engine().jobs()){done+=job.completed();total+=job.total();partial+=job.total()*job.percent();}
@@ -89,7 +97,7 @@ final class CommandOutput {
             sender.sendMessage(label("Tree colors: ").append(value(String.format(Locale.ROOT,"%.1f%%",visual.colors().progress()*100.0/256),NamedTextColor.AQUA)).append(label(" · calendar transition")));
         long done=0,total=0,errors=0;double partial=0;
         for(var job:plugin.engine().jobs()){done+=job.completed();total+=job.total();errors+=job.errors();partial+=job.total()*job.percent();}
-        Component progress=indexing()?label("reading saved progress"):ratio(done,total,total==0?100:partial/total);
+        Component progress=indexing()?savedProgress():ratio(done,total,total==0?100:partial/total);
         sender.sendMessage(label("Terrain: ").append(progress).append(label(" | ")).append(tps()));
         coverage(sender);map(sender);
         if(errors>0)sender.sendMessage(value(errors+" deferred chunks",NamedTextColor.RED).append(label(" · /ts migration details")));
@@ -102,7 +110,7 @@ final class CommandOutput {
         sender.sendMessage(tps().append(label(" | ")).append(value("center-outward region order",NamedTextColor.GRAY)));
         for(var job:plugin.engine().jobs()){
             Component row=value(job.world.getName(),NamedTextColor.GOLD).append(label(": "));
-            if(job.indexingSavedProgress())row=row.append(label("reading saved progress"));
+            if(job.indexingSavedProgress())row=row.append(value(job.savedProgress(plugin.engine().waitingForTickTime()),NamedTextColor.YELLOW));
             else {
                 row=row.append(ratio(job.completed(),job.total(),job.percent()));
                 if(!job.reportedFinished())row=row.append(label(" · region ")).append(value(job.activeRegion(),NamedTextColor.AQUA));
@@ -110,10 +118,14 @@ final class CommandOutput {
                 if(details)row=row.append(label(" · blocks +")).append(value(job.placed(),NamedTextColor.AQUA)).append(label(" / −")).append(value(job.removed(),NamedTextColor.AQUA));
             }
             sender.sendMessage(row);
+            if(details&&job.scanning()&&!job.indexingSavedProgress())
+                sender.sendMessage(label("Saved regions: ").append(value(job.savedProgress(plugin.engine().waitingForTickTime()),NamedTextColor.YELLOW)));
             if(details&&job.error()!=null)sender.sendMessage(value("Index error: "+job.error(),NamedTextColor.RED));
         }
         coverage(sender);map(sender);unavailable(sender);
         if(details){
+            if(plugin.integrations().pending()>0)
+                sender.sendMessage(label("Map diagnostics: "+plugin.integrations().status()));
             var local=plugin.localSnow();var presentation=plugin.presentation();
             if(local!=null)sender.sendMessage(label("Preview planning: ").append(value(local.pendingPreviews()+" chunks queued",NamedTextColor.AQUA))
                 .append(label(" · ")).append(value(local.checkedPreviews()+" visible chunks checked",NamedTextColor.GRAY)));

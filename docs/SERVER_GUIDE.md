@@ -20,7 +20,7 @@ Grass colors still follow the biome palettes in `visuals.yml`. Set `autumn-trees
 
 ### Calendar color transitions
 
-Grass and biome foliage use the current season's colors immediately. Whole autumn trees change at different, stable times during the first seven real days. Trees also return to their ordinary appearance at different times when autumn ends. Snowfall and melting continue to follow terrain migration progress separately.
+Grass and biome foliage use the current season's colors immediately. By default, whole trees take on autumn colors at different times over the first 24 hours of autumn and return to their ordinary appearance over the first 24 hours of the next season. Snowfall and melting continue to follow terrain migration progress separately.
 
 Change `transition.opening-days` in `visuals.yml` to adjust the window, or use `0` for immediate colors. A window longer than the season is limited to that season's length. `/ts season set` applies the final colors immediately; `/ts season sync` returns to the current calendar stage. Downtime skips directly to the current stage.
 
@@ -47,6 +47,12 @@ Only overworld dimensions receive seasonal changes. An empty `worlds` list inclu
 
 To try winter, run `/ts season set winter`. This choice survives restarts. Use `/ts season sync` to return to the calendar.
 
+## Seasonal mobs
+
+By default, 75% of eligible natural zombie spawns become husks in summer, and 75% of eligible natural skeleton spawns become strays in winter. The odds apply per spawn in managed overworlds, subject to the season's biome exclusions. Mobs already in the world keep their type when the season changes. Spawner mobs, breeding and command spawns keep their normal behavior.
+
+In `mobs.yml`, set `enabled: false` to turn off all replacements. Under `summer` or `winter`, set `chance` from `0` to `1` and edit the `replacements` list. Each entry maps a `from` mob to a `to` mob. Use Minecraft IDs such as `zombie` or `minecraft:zombie`, and choose mobs in the same spawn category. An empty list disables replacements for that season. Apply changes with `/ts reload`.
+
 ## Commands
 
 `/ts` is short for `/trueseasons`.
@@ -67,7 +73,9 @@ To try winter, run `/ts season set winter`. This choice survives restarts. Use `
 | `/ts cleanup confirm` | Confirm within 60 seconds. |
 | `/ts cleanup status` | Check cleanup progress. |
 
-Migration output begins with **Migration status**; status and cleanup have their own headers. Progress and important numbers are highlighted, with BlueMap summarized in one row. Hover over that row in game for full map diagnostics. **READING SAVED PROGRESS** means saved progress is still being checked. Changing snow rules or enabled worlds can start a new terrain update; unchanged settings preserve progress.
+Migration output begins with **Migration status**. Status and cleanup have their own headers. Progress and important numbers are highlighted, with BlueMap summarized in one row. Hover over that row in game for full map diagnostics. Changing snow rules or enabled worlds can start a new terrain update. Unchanged settings preserve progress.
+
+**READING SAVED PROGRESS** means True Seasons is checking the world's saved chunk files and matching them to the current terrain job. This happens on startup, including a fresh install. Large worlds can take longer because every saved region has to be read. `/ts migration` shows how many region files have been read and when the server is applying the results. BlueMap can start on verified regions while the scan continues. `/ts migration details` shows read errors and progress for later background scans.
 
 Paused jobs show their saved reason and the `/ts migration resume` command. A display refresh failure does not pause terrain work. Failures in terrain work or durable integration updates still pause safely and notify admins. Older saved pauses may have no recorded reason.
 
@@ -79,7 +87,7 @@ Use `/ts migration notify` for a single progress line every five seconds, sent o
 
 ## Performance and settings
 
-Physical migration is needed when entering or leaving winter, or changing snow rules. Moving between dry seasons keeps the existing terrain progress, including an unfinished melt. Seasonal colors and weather still change normally.
+Physical migration is needed when entering or leaving winter, or changing snow rules. It temporarily loads previously generated chunks to apply or restore snow and plants, even when no players are nearby. It requests unloading when work is done and the chunk is no longer in use. Moving between dry seasons keeps the existing terrain progress, including an unfinished melt. Seasonal colors and weather still change normally.
 
 Saved-world discovery runs in the background. Startup and cleanup validate saved chunk data fully; routine checks reuse a bounded catalogue of unchanged terrain and read new or changed chunks. Chunk-load and generation events also discover work. Nearby players share original foliage data and verified tree plans; snow previews are planned once per visible chunk. These improvements reduce repeated work, but changing terrain and rendering BlueMap still have a cost.
 
@@ -140,7 +148,7 @@ BlueMap shows the actual saved snow in completed regions. The gradual reveal pla
 
 **TERRAIN COMPLETE — MAP PENDING** means terrain work has finished and BlueMap is catching up. Keep autosaving enabled and allow BlueMap to render. Frozen or stopped maps keep their updates pending.
 
-The map summary shows pending regions and the main waiting reason. Hover over it in game for full diagnostics. BlueMap's own updates are separate. New terrain or later snow changes can require another render.
+The map summary shows pending regions and the main waiting reason. Hover over it in game or run `/ts migration details` for the batch count, wait time and errors. The default in `integrations.yml` allows one region per batch and at least 30 seconds between submissions. BlueMap can show idle between batches or while queued regions are still being checked. `bluemap.flush-seconds` and `bluemap.max-regions-per-flush` control how quickly eligible work is submitted. BlueMap's own updates are separate. New terrain or later snow changes can require another render.
 
 The count combines distinct world regions across terrain and color work. A region waiting for both counts once, as do multiple maps of the same world region. Unfinished updates can carry over from an earlier transition; their latest required changes must still finish. While region discovery is incomplete, the summary says updates are pending without inventing a region count.
 

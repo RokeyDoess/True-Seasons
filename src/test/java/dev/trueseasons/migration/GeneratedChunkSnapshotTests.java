@@ -377,6 +377,30 @@ public final class GeneratedChunkSnapshotTests {
             }
         }
     }
+    private static void regionHandoff(Path parent) throws IOException {
+        Path directory = Files.createDirectory(parent.resolve("region-handoff"));
+        Path first = directory.resolve("r.0.0.mca");
+        try (RandomAccessFile file = new RandomAccessFile(first.toFile(), "rw")) {
+            file.setLength(3 * 4096L);
+            chunk(file, 17, 2, status("minecraft:full", false), 2);
+        }
+        Path later = directory.resolve("r.-1.-1.mca");
+        Files.createFile(later);
+        List<GeneratedChunkIndex.RegionSnapshot> delivered = new ArrayList<>();
+        try {
+            new GeneratedChunkIndex().scanRegions(directory, true, null, total -> check(total == 2,
+                    "Saved region count is available before reading chunk data"), delivered::add);
+            throw new AssertionError("Truncated region accepted");
+        } catch (IOException failure) {
+            check(failure.getMessage().contains(later.getFileName().toString()), "A later malformed region still reports an index error");
+        }
+        check(delivered.size() == 1, "Completed region data is delivered before a later region is read");
+        var snapshot = delivered.getFirst();
+        check(snapshot.region().equals(new RegionWorkQueue.Region(0, 0)) && snapshot.stable()
+                && snapshot.occupied().get(17) && snapshot.chunks().generated().equals(List.of(new ChunkPos(17, 0))),
+                "Center-first handoff includes the complete verified region and occupied slots");
+    }
+
     public static void main(String[] args) throws Exception {
         Path directory = Files.createTempDirectory("trueseasons-status-regression-");
         try {
@@ -412,7 +436,7 @@ public final class GeneratedChunkSnapshotTests {
             var empty = index.scanSnapshot(directory.resolve("missing"));
             check(empty.generated().isEmpty() && empty.unfinished().isEmpty() && empty.unreadable().isEmpty(), "Missing region directories remain empty without being created");
             check(!Files.exists(directory.resolve("missing")), "Snapshot indexing never creates a world directory");
-            exactHeaders();incremental(directory);
+            exactHeaders();incremental(directory);regionHandoff(directory);
             checkpoints(directory);
             sharedRegion(directory);
             decompressionLimit(directory);

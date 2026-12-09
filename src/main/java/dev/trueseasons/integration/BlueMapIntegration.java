@@ -53,6 +53,7 @@ public final class BlueMapIntegration implements IntegrationAdapter, Listener {
     private final RegionRenderGate regionGate = new RegionRenderGate();
     private RegionReadiness regionReadiness = (world, x, z) -> true;
     private final Map<Region, RegionRenderGate.State> regionWaits = new HashMap<>();
+    private final EnumSet<RegionRenderGate.State> paletteWaits = EnumSet.noneOf(RegionRenderGate.State.class);
     private final Map<ChunkKey, String> readable = ledger.readable();
     private final Map<ChunkKey, Path> folders = ledger.folders();
     private final Set<ChunkKey> restored = ledger.restored(), deleted = ledger.deletions();
@@ -445,8 +446,9 @@ public final class BlueMapIntegration implements IntegrationAdapter, Listener {
         }
         if (now - lastStatus >= 1000) { lastStatus = now; refreshStatus(instance); }
         if (!settings.get().blueMap || instance.isEmpty()) return;
-        if (bridge == null || now - lastFlush < settings.get().blueMapSeconds * 1000L || now - lastRenderAttempt < 1000) return;
+        if (bridge == null || flushDelay(now) > 0 || now - lastRenderAttempt < 1000) return;
         lastRenderAttempt = now;
+        paletteWaits.clear();
         try {
             int remaining = settings.get().blueMapRegions; boolean submitted = false;
             long quietMillis = settings.get().blueMapSeconds * 1000L;
@@ -475,7 +477,7 @@ public final class BlueMapIntegration implements IntegrationAdapter, Listener {
                     if(prepared.state()==RegionRenderGate.State.READY){
                         var batch=prepared.batch();batches.put(region,batch);
                         regions.put(region,batch.revisions().stream().filter(revision->ledger.needs(revision,map.getId())).toList());
-                    }
+                    } else paletteWaits.add(prepared.state());
                 }
                 if (regions.isEmpty()) continue;
                 // Recheck the migration predicate immediately before entering the native scheduler.
@@ -553,6 +555,9 @@ public final class BlueMapIntegration implements IntegrationAdapter, Listener {
         if (bridge != null) flights.values().forEach(flight -> bridge.cancel(flight.ticket));
         flights.clear();
     }
+    private long flushDelay(long now) {
+        return Math.max(0, settings.get().blueMapSeconds * 1000L - (now - lastFlush));
+    }
     private void refreshStatus(Optional<BlueMapAPI> instance) {
         int transitions = 0, awaitingSave = 0, ready = 0, sourceDeletions = 0, unmapped = 0, frozen = 0;
         Set<Region> pendingRegions = new HashSet<>(ledger.pendingRegions());
@@ -582,9 +587,14 @@ public final class BlueMapIntegration implements IntegrationAdapter, Listener {
             if (!configured.getOrDefault(key.world(), false)) unmapped++;
         }
         StringBuilder status = new StringBuilder(settings.get().blueMap ? (instance.isPresent() ? "connected" : "waiting for BlueMap") : "disabled; render requests retained");
+        int palettePending = visiblePalettePending(), pending = ledger.regions() + palettePending;
         status.append("; ").append(flights.size()).append(" render batches; ").append(purges.size()).append(" metadata purges");
         status.append("; region renders scheduled this run: ").append(regionRendersScheduled);
-        status.append("; palette regions pending: ").append(visiblePalettePending());
+        status.append("; palette regions pending: ").append(palettePending);
+        long delay = flushDelay(System.currentTimeMillis());
+        if (bridge != null && pending > 0 && delay > 0) {
+            status.append("; next batch eligible in ").append((delay + 999) / 1000).append('s');
+        }
         if (colorFailure != null) status.append("; seasonal colours unavailable: ").append(colorFailure);
         if (visualQueue.failure() != null) status.append("; ").append(visualQueue.failure());
         if (transitions > 0) status.append("; waiting for completed transitions: ").append(transitions).append(" chunks");
@@ -596,6 +606,8 @@ public final class BlueMapIntegration implements IntegrationAdapter, Listener {
         if (migratingRegions > 0) status.append("; regions waiting for world edits: ").append(migratingRegions);
         if (savingRegions > 0) status.append("; regions waiting for final saves: ").append(savingRegions);
         if (coalescingRegions > 0) status.append("; regions coalescing recent edits: ").append(coalescingRegions);
+        boolean paletteWaitingForTerrain = palettePending > 0 && flights.isEmpty() && paletteWaits.contains(RegionRenderGate.State.MIGRATING);
+        if (paletteWaitingForTerrain) status.append("; seasonal colors waiting for terrain checks or edits");
         if (!deletionStaging.isEmpty()) status.append("; recovering removed regions: ").append(deletionStaging.size());
         if (ready > 0 && flights.isEmpty()) status.append("; saved revisions queued for next render batch: ").append(ready).append(" chunks");
         if (unmapped > 0 && instance.isPresent()) status.append("; waiting for configured map/world: ").append(unmapped).append(" chunks");
@@ -607,8 +619,8 @@ public final class BlueMapIntegration implements IntegrationAdapter, Listener {
         String reason=!proofErrors.isEmpty()?"source read error":lastFailure!=null?"retrying after an error"
             :colorFailure!=null||visualQueue.failure()!=null?"seasonal colors need attention"
             :frozen>0?"maps frozen":manager!=null&&!manager.isRunning()?"renderer stopped":unmapped>0&&instance.isPresent()?"map/world not configured"
-            :savingRegions>0?"waiting for saves":migratingRegions>0?"waiting for terrain":coalescingRegions>0?"combining updates":null;
-        brief=(!settings.get().blueMap?"disabled":instance.isEmpty()?"waiting for BlueMap":pending()==0?"up to date":"updating")
+            :savingRegions>0?"waiting for saves":migratingRegions>0||paletteWaitingForTerrain?"waiting for terrain":coalescingRegions>0?"combining updates":null;
+        brief=(!settings.get().blueMap?"disabled":instance.isEmpty()?"waiting for BlueMap":pending==0?"up to date":"updating")
             +(reason==null?"":"; "+reason);
     }
     private byte[] encode(ChunkKey key) throws IOException {

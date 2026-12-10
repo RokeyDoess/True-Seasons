@@ -1,14 +1,14 @@
-## What changes?
+## What changed?
 
-Describe the problem and what server owners will notice after this change. Link the related issue, if there is one.
+Describe the change, what players or server owners will notice, and any related issue.
 
-## How was it checked?
+## How was it tested?
 
-List the relevant tests or server checks. For changes to temporary world edits, saved progress or map updates, include restart and cleanup behavior.
+List the build checks and any Paper server tests you ran. Include relevant plugin versions. For changes to saved data or world state, cover restart and recovery behavior where applicable.
 
-## Anything a reviewer should know?
+## What should reviewers know?
 
-Note compatibility changes, new settings, performance costs or remaining limitations.
+Mention any changes to compatibility, permissions, configuration, or performance.
 
-- [ ] Documentation matches the change where needed.
-- [ ] No worlds, server files, logs or profiler captures are included.
+- [ ] Documentation and configuration examples reflect any behavior changes.
+- [ ] The diff is free of server files, worlds, player data, and logs.

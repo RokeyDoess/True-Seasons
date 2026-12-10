@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an improvement to True Seasons.
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: Check existing requests first. If someone has already suggested the same idea, add your use case there.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would this help with?
+      description: Describe what you are trying to do and how it affects players or server owners.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would you like to change?
+      description: Explain how the feature should work and include an example if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: considerations
+    attributes:
+      label: Anything else to consider?
+      description: Mention alternatives, compatibility considerations, or other examples.

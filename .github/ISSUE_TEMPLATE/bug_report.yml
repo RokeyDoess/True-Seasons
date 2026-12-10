@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a reproducible problem with True Seasons.
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first. If this could be a security problem, follow the [security policy](https://github.com/RokeyDoess/True-Seasons/security/policy).
+  - type: input
+    id: plugin-version
+    attributes:
+      label: True Seasons version
+      description: Enter the version shown on startup or in the plugin JAR name.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Server setup
+      description: Include your Paper build, Java version, and BlueMap version if installed.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe what you saw and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Include the commands, season changes, affected worlds, or player actions that led to the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: Include /ts status, relevant errors, or screenshots. For BlueMap issues, note the current render state. Remove private information before sharing.
+      render: text
+  - type: textarea
+    id: settings
+    attributes:
+      label: Relevant settings
+      description: Include relevant changes in config.yml, calendar.yml, or other settings files. Share a small excerpt with private details removed.
+      render: yaml

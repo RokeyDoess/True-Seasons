@@ -92,4 +92,6 @@ The [server guide](docs/SERVER_GUIDE.md) covers all commands, permissions, setti
 
 Read the [changelog](docs/CHANGELOG.md), see the [roadmap](docs/ROADMAP.md), or ask questions and report bugs in [Issues](https://github.com/RokeyDoess/True-Seasons/issues/new/choose).
 
-[Getting help](SUPPORT.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Community guidelines](CODE_OF_CONDUCT.md)
+## Project links
+
+[Getting help](SUPPORT.md) · [Contributing](CONTRIBUTING.md) · [Community guidelines](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [License](LICENSE)
